@@ -112,6 +112,7 @@ class BulkNotificationPage extends Page
                         Select::make('area')
                             ->label(__('Area'))
                             ->placeholder(__('All areas'))
+                            ->multiple()
                             ->options(fn ($get): array => Customer::query()
                                 ->whereNotNull('area')
                                 ->where('area', '!=', '')
@@ -308,7 +309,7 @@ class BulkNotificationPage extends Page
             ->when($state['city'] ?? null,
                 fn (Builder $q, $v) => $q->where('city', $v))
             ->when($state['area'] ?? null,
-                fn (Builder $q, $v) => $q->where('area', $v))
+                fn (Builder $q, $v) => $q->whereIn('area', (array) $v))
             ->when($state['gender'] ?? null,
                 fn (Builder $q, $v) => $q->where('gender', $v))
             ->when(($state['subscription'] ?? null) === 'active',
