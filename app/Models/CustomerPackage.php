@@ -60,6 +60,11 @@ class CustomerPackage extends Model
         return $this->hasMany(Appointment::class);
     }
 
+    public function paymentTransactions(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(PaymentTransaction::class);
+    }
+
     public function visitsRemaining(): int
     {
         return max(0, $this->visits_total - $this->visits_used);

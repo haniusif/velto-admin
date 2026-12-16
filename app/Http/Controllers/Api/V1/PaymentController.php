@@ -7,6 +7,7 @@ use App\Models\PaymentTransaction;
 use App\Services\ARB\ArbGateway;
 use App\Services\Notifications\NotificationDispatcher;
 use App\Services\Payments\PaymentSettler;
+use App\Services\Payments\PaymentVerifier;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -24,6 +25,7 @@ class PaymentController extends Controller
         private readonly ArbGateway $arb,
         private readonly NotificationDispatcher $notifications,
         private readonly PaymentSettler $settler,
+        private readonly PaymentVerifier $verifier,
     ) {
     }
 
@@ -53,8 +55,7 @@ class PaymentController extends Controller
             if ($trandata) {
                 $this->settler->apply($this->arb->parseFinalResponse($trandata));
             } else {
-                // Some webhook payloads are plain JSON (payLoad + result).
-                $this->applyFromWebhookPayload($request->all());
+                $this->askAboutWebhookPayload($request->all());
             }
         } catch (\Throwable $e) {
             Log::warning('ARB webhook processing failed', ['error' => $e->getMessage()]);
@@ -119,23 +120,34 @@ class PaymentController extends Controller
 
 
 
-    private function applyFromWebhookPayload(array $payload): void
+    /**
+     * A plain payload carries nothing that proves the bank sent it, and this
+     * URL is public: believing it would let anyone mark a payment as captured.
+     * It is only a hint about which payment to ask the bank about.
+     */
+    private function askAboutWebhookPayload(array $payload): void
     {
         $row = data_get($payload, 'payLoad', $payload);
-        $result = data_get($payload, 'result.result') ?? data_get($payload, 'result');
 
-        $this->settler->apply([
-            'payment_id' => $row['paymentId'] ?? null,
-            'track_id' => $row['trackId'] ?? null,
-            'trans_id' => $row['transId'] ?? null,
-            'ref' => $row['ref'] ?? null,
-            'result' => is_string($result) ? $result : null,
-            'amt' => $row['amt'] ?? null,
-            'captured' => in_array($result, ['CAPTURED', 'APPROVED'], true),
-            'raw' => $payload,
-        ]);
+        foreach (['payment_id' => 'paymentId', 'track_id' => 'trackId'] as $column => $field) {
+            $reference = is_array($row) ? ($row[$field] ?? null) : null;
+
+            if (! is_scalar($reference) || blank($reference)) {
+                continue;
+            }
+
+            $payment = PaymentTransaction::where($column, (string) $reference)
+                ->where('status', PaymentTransaction::STATUS_PENDING)
+                ->latest('id')
+                ->first();
+
+            if ($payment) {
+                $this->verifier->verify($payment);
+
+                return;
+            }
+        }
     }
-
 
     private function doneRedirect(string $status): Response
     {

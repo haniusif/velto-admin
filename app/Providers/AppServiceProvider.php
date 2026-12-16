@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Services\ARB\ArbCrypto;
 use App\Services\ARB\ArbGateway;
+use App\Services\ARB\GatewayHealth;
 use BezhanSalleh\LanguageSwitch\Enums\Placement;
 use BezhanSalleh\LanguageSwitch\LanguageSwitch;
 use Filament\Support\Facades\FilamentView;
@@ -26,6 +27,7 @@ class AppServiceProvider extends ServiceProvider
             return new ArbGateway(
                 new ArbCrypto((string) ($config['resource_key'] ?? '')),
                 $config,
+                $app->make(GatewayHealth::class),
             );
         });
     }

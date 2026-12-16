@@ -19,6 +19,9 @@ class AdminAlertMessages
         'worker_arrived' => 'Worker arrived',
         'job_started' => 'Work started',
         'job_completed' => 'Job completed',
+        'gateway_down' => 'Online payment stopped',
+        'gateway_restored' => 'Online payment working again',
+        'payment_returned' => 'Payment returned to a wallet',
         'customer_registered' => 'New customer signed up',
     ];
 
@@ -33,6 +36,9 @@ class AdminAlertMessages
         'worker_arrived' => [':worker arrived — order #:id', ':customer · :address'],
         'job_started' => [':worker started order #:id', ':service'],
         'job_completed' => ['Order #:id completed by :worker', ':service · :total'],
+        'gateway_down' => ['Online payment has stopped', 'The server cannot reach Neoleap. Card and Apple Pay are paused.'],
+        'gateway_restored' => ['Online payment is working again', 'Neoleap was unreachable for :minutes min.'],
+        'payment_returned' => [':amount returned to a wallet', ':customer · payment #:payment · booking #:id · :reason'],
         'customer_registered' => ['New customer: :name', ':phone'],
     ];
 

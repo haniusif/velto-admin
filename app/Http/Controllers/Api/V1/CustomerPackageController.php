@@ -13,6 +13,7 @@ use App\Models\WashPackage;
 use App\Services\ARB\ArbGateway;
 use App\Services\Booking\BookingFactory;
 use App\Services\Notifications\NotificationDispatcher;
+use App\Services\Payments\CardPaymentGuard;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -32,6 +33,7 @@ class CustomerPackageController extends Controller
         private readonly ArbGateway $arb,
         private readonly BookingFactory $bookings,
         private readonly NotificationDispatcher $notifications,
+        private readonly CardPaymentGuard $cardPayments,
     ) {}
 
     /** GET /api/v1/me/packages — the customer's plans, newest first. */
@@ -208,6 +210,10 @@ class CustomerPackageController extends Controller
             ]);
         }
 
+        if ($refusal = $this->cardPayments->unavailable($customer)) {
+            return $refusal;
+        }
+
         $price = (float) $package->price;
         $visit = $this->resolveFirstVisit($customer, $package, $vehicle, $data);
         $extras = $visit ? (float) $visit['addonsTotal'] : 0.0;
@@ -295,9 +301,7 @@ class CustomerPackageController extends Controller
                 'error' => $e->getMessage(),
             ]);
 
-            return response()->json([
-                'message' => 'Could not start card payment. Please try again.',
-            ], 502);
+            return $this->cardPayments->couldNotStart($customer);
         }
 
         $payment->update(['payment_id' => $token['payment_id']]);

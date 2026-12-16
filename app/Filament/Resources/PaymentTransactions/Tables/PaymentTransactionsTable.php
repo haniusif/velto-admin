@@ -127,14 +127,21 @@ class PaymentTransactionsTable
                         }
 
                         $record->update(['status' => PaymentTransaction::STATUS_REFUNDED]);
-                        $record->appointment?->update(['payment_status' => 'refunded']);
 
-                        // A card top-up refund returns money to the card — reverse the wallet credit.
-                        if ($record->purpose === 'wallet_topup') {
+                        // Already returned as wallet credit: the booking was settled then, and
+                        // may even have been paid for by another payment.
+                        $wasCredited = $record->settlement === PaymentTransaction::SETTLEMENT_WALLET;
+
+                        if (! $wasCredited) {
+                            $record->appointment?->update(['payment_status' => 'refunded']);
+                        }
+
+                        // The money is going back to the card, so take back the wallet credit it became.
+                        if ($record->purpose === 'wallet_topup' || $wasCredited) {
                             $record->customer?->walletTransactions()->create([
                                 'kind' => WalletTransaction::KIND_ADJUSTMENT,
                                 'amount' => -1 * (float) $record->amount,
-                                'note' => 'Card top-up refunded',
+                                'note' => $wasCredited ? "Payment #{$record->id} refunded to card" : 'Card top-up refunded',
                             ]);
                         }
 

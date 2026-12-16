@@ -38,6 +38,7 @@ class CancelStalePendingPackages extends Command
             ->where('status', CustomerPackage::STATUS_PENDING)
             ->where('payment_status', 'pending')
             ->where('created_at', '<', $cutoff)
+            ->whereDoesntHave('paymentTransactions', fn ($q) => $q->openSince($cutoff))
             ->get();
 
         $count = 0;

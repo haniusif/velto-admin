@@ -76,8 +76,11 @@ Schedule::call($scheduled('packages:expire'))->name('packages-expire')->hourly()
 // and unbooked, indistinguishable from someone who simply walked away.
 //
 // Every check is one HTTP call to the gateway — Neoleap has no bulk lookup — so
-// this runs at a modest cadence and caps how many rows it takes per pass.
+// each row is asked about less and less often, and a pass takes only a few.
 Schedule::call($scheduled('payments:reconcile'))
     ->name('payments-reconcile')
-    ->everyThirtyMinutes()
+    ->everyTenMinutes()
     ->withoutOverlapping();
+
+// Notice that the bank is unreachable before a customer does.
+Schedule::call($scheduled('payments:probe'))->name('payments-probe')->everyFiveMinutes();

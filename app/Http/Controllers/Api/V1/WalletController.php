@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\Api\V1\WalletTransactionResource;
 use App\Models\PaymentTransaction;
 use App\Services\ARB\ArbGateway;
+use App\Services\Payments\CardPaymentGuard;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -13,7 +14,10 @@ use Illuminate\Support\Str;
 
 class WalletController extends Controller
 {
-    public function __construct(private readonly ArbGateway $arb)
+    public function __construct(
+        private readonly ArbGateway $arb,
+        private readonly CardPaymentGuard $cardPayments,
+    )
     {
     }
 
@@ -54,6 +58,10 @@ class WalletController extends Controller
             ], 422);
         }
 
+        if ($refusal = $this->cardPayments->unavailable($customer)) {
+            return $refusal;
+        }
+
         $trackId = 'TU-'.$customer->id.'-'.Str::upper(Str::random(10));
 
         $payment = PaymentTransaction::create([
@@ -88,9 +96,7 @@ class WalletController extends Controller
                 'error' => $e->getMessage(),
             ]);
 
-            return response()->json([
-                'message' => 'Could not start card payment. Please try again.',
-            ], 502);
+            return $this->cardPayments->couldNotStart($customer);
         }
 
         $payment->update(['payment_id' => $token['payment_id']]);

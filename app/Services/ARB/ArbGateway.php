@@ -2,6 +2,9 @@
 
 namespace App\Services\ARB;
 
+use GuzzleHttp\Exception\TransferException;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -25,6 +28,7 @@ class ArbGateway
     public function __construct(
         private readonly ArbCrypto $crypto,
         private readonly array $config,
+        private readonly ?GatewayHealth $health = null,
     ) {
     }
 
@@ -43,6 +47,10 @@ class ArbGateway
      */
     public function createPurchaseToken(array $opts): array
     {
+        if ((float) $opts['amount'] <= 0) {
+            throw new ArbException('Refusing to request a payment of zero.');
+        }
+
         $trandata = [
             'amt' => $this->formatAmount($opts['amount']),
             'action' => self::ACTION_PURCHASE,
@@ -212,11 +220,43 @@ class ArbGateway
         ];
     }
 
+    /**
+     * Can this server open a connection to the bank? Any HTTP answer will do:
+     * the payment endpoint replies 405 to a GET, which proves the line works
+     * without creating anything.
+     */
+    public function reachable(): bool
+    {
+        try {
+            $this->http()->connectTimeout(5)->timeout(10)->get($this->config['pg_url']);
+        } catch (ConnectionException|TransferException $e) {
+            $this->health?->recordFailure($e->getMessage());
+
+            return false;
+        }
+
+        $this->health?->recordSuccess();
+
+        return true;
+    }
+
     // --- internals -------------------------------------------------------
+
+    /**
+     * ARB_PROXY routes calls through another address, for when the bank or the
+     * network between refuses this server's own. TLS stays end to end, so the
+     * proxy sees only which host is being called.
+     */
+    private function http(): PendingRequest
+    {
+        $proxy = $this->config['proxy'] ?? null;
+
+        return Http::withOptions(filled($proxy) ? ['proxy' => $proxy] : []);
+    }
 
     private function send(string $url, array $body, ?string $customerIp): array
     {
-        $request = Http::asJson()->acceptJson()->timeout(30);
+        $request = $this->http()->asJson()->acceptJson()->timeout(30);
 
         // v1.31 mandatory: customer IP must be first in X-FORWARDED-FOR or the
         // gateway declines on risk assessment.
@@ -225,7 +265,14 @@ class ArbGateway
         }
 
         // Doc samples wrap the request object in a single-element JSON array.
-        $response = $request->post($url, [$body]);
+        try {
+            $response = $request->post($url, [$body]);
+        } catch (ConnectionException|TransferException $e) {
+            $this->health?->recordFailure($e->getMessage());
+            throw new ArbUnreachableException($e->getMessage(), previous: $e);
+        }
+
+        $this->health?->recordSuccess();
 
         if (! $response->successful()) {
             Log::warning('ARB PG HTTP error', ['status' => $response->status(), 'url' => $url]);

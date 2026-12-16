@@ -18,6 +18,8 @@ use App\Models\WorkerLocation;
 use App\Services\ARB\ArbGateway;
 use App\Services\Booking\BookingFactory;
 use App\Services\Notifications\NotificationDispatcher;
+use App\Services\Payments\CardPaymentGuard;
+use App\Services\Payments\PaymentVerifier;
 use App\Support\BookingTime;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -36,6 +38,8 @@ class AppointmentController extends Controller
         private readonly ArbGateway $arb,
         private readonly NotificationDispatcher $notifications,
         private readonly BookingFactory $bookings,
+        private readonly CardPaymentGuard $cardPayments,
+        private readonly PaymentVerifier $verifier,
     ) {}
 
     /** GET /api/v1/me/appointments?filter=upcoming|past|all */
@@ -95,7 +99,9 @@ class AppointmentController extends Controller
             return $this->createPackageBooking($request, $customer, $booking, $data);
         }
 
-        if ($data['payment_method'] === 'wallet') {
+        // A code can cover the whole price. There is nothing to send to the
+        // bank then, which rejects a payment of zero.
+        if ($data['payment_method'] === 'wallet' || $booking['total'] <= 0) {
             return $this->createWalletBooking($customer, $booking, $data);
         }
 
@@ -136,13 +142,19 @@ class AppointmentController extends Controller
         // worker even if the assignment is cleared later.
         $assignedWorkerId = $appointment->worker_id;
 
-        DB::transaction(function () use ($appointment, $isCardPaid, $isPackageCovered) {
+        // An unpaid booking never took a seat, so it has none to give back.
+        // Releasing one anyway freed somebody else's and overbooked the slot.
+        $heldSeat = $appointment->status !== Appointment::STATUS_PENDING;
+
+        DB::transaction(function () use ($appointment, $isCardPaid, $isPackageCovered, $heldSeat) {
             $appointment->update([
                 'status' => Appointment::STATUS_CANCELLED,
                 'cancelled_at' => now(),
             ]);
 
-            $this->releaseSlot($appointment->time_slot_id);
+            if ($heldSeat) {
+                $this->releaseSlot($appointment->time_slot_id);
+            }
             $appointment->releasePromoCode();
 
             // Give the visit back. Guarded so a double-cancel cannot mint
@@ -309,6 +321,10 @@ class AppointmentController extends Controller
 
         $customer = $request->user();
 
+        if ($refusal = $this->cardPayments->unavailable($customer)) {
+            return $refusal;
+        }
+
         $payment = PaymentTransaction::create([
             'customer_id' => $customer->id,
             'appointment_id' => $appointment->id,
@@ -336,9 +352,7 @@ class AppointmentController extends Controller
             ]);
             Log::warning('ARB token re-issue failed', ['appointment' => $appointment->id, 'error' => $e->getMessage()]);
 
-            return response()->json([
-                'message' => 'Could not start card payment. Please try again.',
-            ], 502);
+            return $this->cardPayments->couldNotStart($customer);
         }
 
         $payment->update(['payment_id' => $token['payment_id']]);
@@ -444,12 +458,14 @@ class AppointmentController extends Controller
                 paymentStatus: 'paid',
             ));
 
-            $tx = $customer->walletTransactions()->create([
-                'kind' => WalletTransaction::KIND_BOOKING,
-                'amount' => -$b['total'],
-                'note' => "Booking #{$appointment->id} — {$b['package']->name}",
-            ]);
-            $appointment->update(['wallet_transaction_id' => $tx->id]);
+            if ($b['total'] > 0) {
+                $tx = $customer->walletTransactions()->create([
+                    'kind' => WalletTransaction::KIND_BOOKING,
+                    'amount' => -$b['total'],
+                    'note' => "Booking #{$appointment->id} — {$b['package']->name}",
+                ]);
+                $appointment->update(['wallet_transaction_id' => $tx->id]);
+            }
 
             $slot->increment('booked_count');
 
@@ -496,6 +512,10 @@ class AppointmentController extends Controller
             throw ValidationException::withMessages([
                 'addons_payment_method' => ['Card payment is not available yet. Please pay with your wallet.'],
             ]);
+        }
+
+        if ($payByCard && ($refusal = $this->cardPayments->unavailable($customer))) {
+            return $refusal;
         }
 
         if ($extras > 0 && ! $payByCard && (float) $customer->wallet_balance < $extras) {
@@ -645,9 +665,7 @@ class AppointmentController extends Controller
                 'error' => $e->getMessage(),
             ]);
 
-            return response()->json([
-                'message' => 'Could not start card payment. Please try again.',
-            ], 502);
+            return $this->cardPayments->couldNotStart($customer);
         }
 
         $payment->update(['payment_id' => $token['payment_id']]);
@@ -671,6 +689,10 @@ class AppointmentController extends Controller
             throw ValidationException::withMessages([
                 'payment_method' => ['Card payment is not available yet. Please pay with your wallet.'],
             ]);
+        }
+
+        if ($refusal = $this->cardPayments->unavailable($customer)) {
+            return $refusal;
         }
 
         // Create the booking as pending BEFORE redirecting to pay. The slot is
@@ -725,9 +747,7 @@ class AppointmentController extends Controller
             });
             Log::warning('ARB token generation failed', ['appointment' => $appointment->id, 'error' => $e->getMessage()]);
 
-            return response()->json([
-                'message' => 'Could not start card payment. Please try again.',
-            ], 502);
+            return $this->cardPayments->couldNotStart($customer);
         }
 
         $payment->update(['payment_id' => $token['payment_id']]);
@@ -763,24 +783,19 @@ class AppointmentController extends Controller
         abort_unless($appointment->customer_id === $request->user()?->id, 404);
 
         if ($appointment->status === Appointment::STATUS_PENDING && $this->arb->isConfigured()) {
-            $payment = PaymentTransaction::where('appointment_id', $appointment->id)
+            // Newest first, but not only the newest: a customer who pressed
+            // "pay" twice may have paid on the first page.
+            $payments = PaymentTransaction::where('appointment_id', $appointment->id)
                 ->where('gateway', 'arb')
+                ->where('status', PaymentTransaction::STATUS_PENDING)
                 ->latest('id')
-                ->first();
+                ->limit(3)
+                ->get();
 
-            if ($payment && $payment->status !== PaymentTransaction::STATUS_CAPTURED) {
+            foreach ($payments as $payment) {
                 try {
-                    $inq = $this->arb->inquire([
-                        'track_id' => $payment->track_id,
-                        'payment_id' => $payment->payment_id,
-                        'trans_id' => $payment->trans_id,
-                        'amount' => $payment->amount,
-                    ]);
-
-                    if (($inq['found'] ?? false) && $inq['captured']) {
-                        $this->settlePaidBooking($appointment, $payment, $inq);
-                    } elseif (($inq['found'] ?? false) && ! $inq['captured']) {
-                        $this->settleFailedBooking($appointment, $payment, $inq);
+                    if ($this->verifier->verify($payment) === PaymentVerifier::CAPTURED) {
+                        break;
                     }
                     // Not found / still processing → leave pending; the cron and
                     // the bank callback remain the fallback.
@@ -789,6 +804,8 @@ class AppointmentController extends Controller
                         'appointment' => $appointment->id,
                         'error' => $e->getMessage(),
                     ]);
+
+                    break;
                 }
             }
         }
@@ -796,73 +813,6 @@ class AppointmentController extends Controller
         return response()->json([
             'data' => new AppointmentResource($appointment->fresh()->load(self::WITH)),
         ]);
-    }
-
-    /** Confirm a booking whose payment Neoleap reports as captured (consumes the seat now). */
-    private function settlePaidBooking(Appointment $appointment, PaymentTransaction $payment, array $inq): void
-    {
-        DB::transaction(function () use ($appointment, $payment, $inq) {
-            $fresh = Appointment::lockForUpdate()->find($appointment->id);
-            if (! $fresh || $fresh->status !== Appointment::STATUS_PENDING) {
-                return; // already settled by the callback — stay idempotent
-            }
-
-            $payment->update([
-                'status' => PaymentTransaction::STATUS_CAPTURED,
-                'trans_id' => $inq['trans_id'] ?? $payment->trans_id,
-                'ref' => $inq['ref'] ?? $payment->ref,
-                'result_code' => $inq['result'] ?? null,
-            ]);
-
-            $slot = $fresh->time_slot_id
-                ? TimeSlot::lockForUpdate()->find($fresh->time_slot_id)
-                : null;
-
-            if ($slot && $slot->booked_count >= $slot->capacity) {
-                $fresh->customer?->walletTransactions()->create([
-                    'kind' => WalletTransaction::KIND_REFUND,
-                    'amount' => (float) $payment->amount,
-                    'note' => "Refund — booking #{$fresh->id}: time slot no longer available",
-                ]);
-                $fresh->update([
-                    'status' => Appointment::STATUS_CANCELLED,
-                    'payment_status' => 'refunded',
-                    'cancelled_at' => now(),
-                ]);
-
-                return;
-            }
-
-            $slot?->increment('booked_count');
-            $fresh->update([
-                'status' => Appointment::STATUS_CONFIRMED,
-                'payment_status' => 'paid',
-            ]);
-        });
-
-        $settled = $appointment->fresh();
-        if ($settled?->status === Appointment::STATUS_CONFIRMED) {
-            $this->notifyBooked($settled);
-        }
-    }
-
-    /** Cancel a booking whose payment Neoleap reports as not captured. */
-    private function settleFailedBooking(Appointment $appointment, PaymentTransaction $payment, array $inq): void
-    {
-        DB::transaction(function () use ($appointment, $payment, $inq) {
-            $fresh = Appointment::lockForUpdate()->find($appointment->id);
-            if (! $fresh || $fresh->status !== Appointment::STATUS_PENDING) {
-                return;
-            }
-            $payment->update([
-                'status' => PaymentTransaction::STATUS_FAILED,
-                'result_code' => $inq['result'] ?? null,
-            ]);
-            $fresh->update([
-                'status' => Appointment::STATUS_CANCELLED,
-                'cancelled_at' => now(),
-            ]);
-        });
     }
 
     private function lockBookableSlot(int $slotId): TimeSlot
@@ -893,6 +843,7 @@ class AppointmentController extends Controller
     {
         $payment = PaymentTransaction::where('appointment_id', $appointment->id)
             ->where('status', PaymentTransaction::STATUS_CAPTURED)
+            ->whereNull('settlement') // already back in the wallet
             ->latest('id')
             ->first();
 

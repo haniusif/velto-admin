@@ -4,10 +4,12 @@ namespace App\Services\Notifications;
 
 use App\Filament\Resources\Appointments\AppointmentResource;
 use App\Filament\Resources\Customers\CustomerResource;
+use App\Filament\Resources\PaymentTransactions\PaymentTransactionResource;
 use App\Jobs\SendAdminAlert;
 use App\Models\Appointment;
 use App\Models\AppointmentActivity;
 use App\Models\Customer;
+use App\Models\PaymentTransaction;
 use App\Models\User;
 use App\Models\Worker;
 use App\Services\Dispatch\DispatchSettings;
@@ -38,6 +40,9 @@ class AdminAlerts
         'worker_arrived' => ['heroicon-o-map-pin', 'warning'],
         'job_started' => ['heroicon-o-wrench-screwdriver', 'primary'],
         'job_completed' => ['heroicon-o-check-badge', 'success'],
+        'gateway_down' => ['heroicon-o-signal-slash', 'danger'],
+        'gateway_restored' => ['heroicon-o-signal', 'success'],
+        'payment_returned' => ['heroicon-o-arrow-uturn-left', 'warning'],
         'customer_registered' => ['heroicon-o-user', 'info'],
     ];
 
@@ -62,6 +67,38 @@ class AdminAlerts
         self::safely(fn () => app(self::class)->send('needs_worker',
             self::orderVars($appointment) + ['reason' => $reason],
             self::orderUrl($appointment)));
+    }
+
+    public static function gatewayDown(): void
+    {
+        self::safely(fn () => app(self::class)->send('gateway_down', [], self::paymentsUrl()));
+    }
+
+    public static function gatewayRestored(int $minutes): void
+    {
+        self::safely(fn () => app(self::class)->send('gateway_restored', ['minutes' => (string) $minutes], self::paymentsUrl()));
+    }
+
+    /** Money was taken that bought nothing; it is now wallet credit. */
+    public static function paymentReturnedToWallet(
+        PaymentTransaction $payment, ?Appointment $appointment, float $amount, string $reason,
+    ): void {
+        self::safely(function () use ($payment, $appointment, $amount, $reason) {
+            $lang = app(AdminAlertSettings::class)->language();
+
+            app(self::class)->send('payment_returned', [
+                'amount' => number_format($amount, 2).' '.__('SAR', [], $lang),
+                'customer' => $payment->customer?->name ?: $payment->customer?->phone,
+                'payment' => (string) $payment->id,
+                'id' => $appointment ? (string) $appointment->id : null,
+                'reason' => __($reason, [], $lang),
+            ], $appointment ? self::orderUrl($appointment) : self::paymentsUrl());
+        });
+    }
+
+    private static function paymentsUrl(): string
+    {
+        return PaymentTransactionResource::getUrl('index', panel: 'admin');
     }
 
     private function forActivity(AppointmentActivity $activity, Appointment $appointment): void

@@ -125,6 +125,8 @@ return [
         'currency_code' => env('ARB_CURRENCY_CODE', '682'), // SAR
         // Public base URL ARB can reach for redirect/webhook (e.g. a tunnel in dev).
         'callback_base' => env('ARB_CALLBACK_BASE', env('APP_URL')),
+        // Optional forward proxy (http://user:pass@host:port) for gateway calls only.
+        'proxy' => env('ARB_PROXY'),
         'environments' => $arbEnvironments,
     ]),
 

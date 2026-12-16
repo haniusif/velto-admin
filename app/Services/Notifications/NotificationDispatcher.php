@@ -6,6 +6,7 @@ use App\Models\Appointment;
 use App\Models\AssignmentOffer;
 use App\Models\Customer;
 use App\Models\CustomerNotification;
+use App\Models\PaymentTransaction;
 use App\Models\SupportTicket;
 use App\Models\Worker;
 use App\Models\WorkerNotification;
@@ -104,6 +105,18 @@ class NotificationDispatcher
             'Booking confirmed', 'تم تأكيد الحجز',
             "{$a->service_name} on {$when}", "{$serviceAr} بتاريخ {$whenAr}",
             ['appointment_id' => $a->id]);
+    }
+
+    /** A payment could not be used, so it is now wallet credit. */
+    public function customerRefundedToWallet(PaymentTransaction $payment, ?Appointment $a, float $amount): void
+    {
+        $sum = number_format($amount, 2);
+
+        $this->toCustomer($payment->customer_id, CustomerNotification::KIND_BOOKING,
+            'Payment returned to your wallet', 'أُعيد المبلغ إلى محفظتك',
+            "We received your payment of {$sum} SAR but could not complete your order. The amount is now in your wallet.",
+            "استلمنا دفعتك بقيمة {$sum} ر.س وتعذّر إتمام طلبك، فأضفنا المبلغ إلى محفظتك.",
+            $a ? ['appointment_id' => $a->id] : []);
     }
 
     /** Job status moved on — on the way / arrived / completed. */

@@ -37,6 +37,10 @@ class CancelStalePendingBookings extends Command
             ->where('status', Appointment::STATUS_PENDING)
             ->where('payment_status', 'pending')
             ->where('created_at', '<', $cutoff)
+            // Paying again restarts the clock: the customer may be on the bank's
+            // page right now. Counting from the booking alone cancelled one six
+            // seconds before its payment went through.
+            ->whereDoesntHave('paymentTransactions', fn ($q) => $q->openSince($cutoff))
             ->get();
 
         foreach ($stale as $appointment) {

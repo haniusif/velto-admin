@@ -683,5 +683,22 @@
     ":count entries shown": "عدد الإدخالات المعروضة: :count",
     "Timestamps are shown exactly as written in the log file (server time).": "تُعرض الأوقات كما هي مكتوبة في ملف السجل (بتوقيت الخادم).",
     "Nothing to show — no matching entries in this file. 🎉": "لا شيء لعرضه — لا توجد إدخالات مطابقة في هذا الملف. 🎉",
-    "No stack trace or context.": "لا يوجد أثر تتبّع أو سياق."
+    "No stack trace or context.": "لا يوجد أثر تتبّع أو سياق.",
+    "Online payment stopped": "توقّف الدفع الإلكتروني",
+    "Online payment working again": "عودة الدفع الإلكتروني",
+    "Payment returned to a wallet": "إعادة دفعة إلى المحفظة",
+    "Online payment has stopped": "توقّف الدفع الإلكتروني",
+    "The server cannot reach Neoleap. Card and Apple Pay are paused.": "السيرفر لا يصل إلى Neoleap. البطاقات وApple Pay متوقفة.",
+    "Online payment is working again": "عاد الدفع الإلكتروني للعمل",
+    "Neoleap was unreachable for :minutes min.": "استمر الانقطاع عن Neoleap مدة :minutes دقيقة.",
+    ":amount returned to a wallet": "أُعيد :amount إلى محفظة عميل",
+    ":customer · payment #:payment · booking #:id · :reason": ":customer · العملية #:payment · الحجز #:id · :reason",
+    "booking was already settled": "الحجز مدفوع مسبقاً",
+    "booking was already cancelled": "الحجز ملغى",
+    "appointment time has passed": "فات موعد الحجز",
+    "customer booked again": "العميل حجز مرة أخرى",
+    "time slot no longer available": "الموعد لم يعد متاحاً",
+    "plan no longer usable": "الباقة لم تعد صالحة",
+    "booking no longer exists": "الحجز غير موجود",
+    "plan was no longer waiting for payment": "الباقة لا تنتظر الدفع"
 }

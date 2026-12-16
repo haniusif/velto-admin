@@ -147,6 +147,11 @@ class Appointment extends Model
         return $this->belongsTo(Customer::class);
     }
 
+    public function paymentTransactions(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(PaymentTransaction::class);
+    }
+
     public function worker(): BelongsTo
     {
         return $this->belongsTo(Worker::class);

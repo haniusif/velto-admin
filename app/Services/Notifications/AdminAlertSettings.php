@@ -31,6 +31,9 @@ class AdminAlertSettings
         'worker_arrived' => ['bell' => true, 'email' => false, 'sms' => false],
         'job_started' => ['bell' => true, 'email' => false, 'sms' => false],
         'job_completed' => ['bell' => true, 'email' => false, 'sms' => false],
+        'gateway_down' => ['bell' => true, 'email' => true, 'sms' => true],
+        'gateway_restored' => ['bell' => true, 'email' => true, 'sms' => true],
+        'payment_returned' => ['bell' => true, 'email' => true, 'sms' => false],
         'customer_registered' => ['bell' => true, 'email' => true, 'sms' => false],
     ];
 
